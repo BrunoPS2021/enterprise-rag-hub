@@ -1,0 +1,140 @@
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import settings
+from app.main import app, rag_engine
+
+from langchain_core.runnables import RunnableLambda
+
+@pytest.fixture()
+def isolated_rag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Isola diretorio de dados, ChromaDB temporario e chave de API durante cada teste."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+
+    # Cria um documento corporativo sintetico para validar ingestao e consulta
+    (data_dir / "politica_teste.md").write_text(
+        "# Política de Reembolso\nO limite de diária nacional é de R$ 350,00.",
+        encoding="utf-8",
+    )
+
+    chroma_dir = tmp_path / "chroma_test"
+    monkeypatch.setattr(settings, "DATA_DIR", str(data_dir))
+    monkeypatch.setattr(settings, "CHROMA_PERSIST_DIR", str(chroma_dir))
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_test_key")
+
+    # Recria o vectorstore apontando para o diretorio temporario
+    rag_engine.vectorstore = rag_engine._create_vectorstore()
+    return TestClient(app)
+
+
+def test_health_endpoint(isolated_rag: TestClient) -> None:
+    """Verifica se /health responde com status ok e configuracoes carregadas."""
+    response = isolated_rag.get("/health")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "ok"
+    assert "model" in payload
+
+
+def test_ingest_with_reset(isolated_rag: TestClient) -> None:
+    """Valida a ingestao inicial e a reindexacao limpa com reset=True."""
+    first = isolated_rag.post("/ingest", json={"reset": False})
+    assert first.status_code == 200
+    assert first.json()["files_loaded"] == 1
+    assert first.json()["reset_applied"] is False
+
+    second = isolated_rag.post("/ingest", json={"reset": True})
+    assert second.status_code == 200
+    assert second.json()["files_loaded"] == 1
+    assert second.json()["reset_applied"] is True
+
+
+def test_ask_returns_answer_and_sources(
+    isolated_rag: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Valida o fluxo de busca vetorial e resposta ancorada na fonte."""
+    isolated_rag.post("/ingest", json={"reset": True})
+
+    # Simula a resposta do LLM mantendo a busca real no ChromaDB
+    fake_llm = RunnableLambda(
+        lambda _input: type(
+            "FakeResponse",
+            (),
+            {"content": "Limite de R$ 350,00 conforme política."},
+        )()
+    )
+    monkeypatch.setattr(rag_engine, "llm", fake_llm)
+
+    response = isolated_rag.post(
+        "/ask",
+        json={
+            "question": "Qual o limite de diária nacional?",
+            "k": 2,
+            "max_distance": 2.0,
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert "350,00" in data["answer"]
+    assert "politica_teste.md" in data["sources"]
+
+def test_ask_missing_api_key_returns_503(
+    isolated_rag: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Garante retorno 503 quando GROQ_API_KEY nao esta configurada."""
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "")
+    response = isolated_rag.post("/ask", json={"question": "Qual a política?"})
+    assert response.status_code == 503
+
+def test_ask_out_of_context_returns_refusal(
+    isolated_rag: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Garante recusa padrao e sources vazio quando max_distance filtra todos os trechos."""
+    isolated_rag.post("/ingest", json={"reset": True})
+
+    # Se o LLM fosse chamado aqui, o teste falha para provar que o filtro bloqueou antes
+    def fail_if_called(_input):
+        raise AssertionError("LLM nao deveria ser invocado sem contexto relevante.")
+
+    monkeypatch.setattr(rag_engine, "llm", RunnableLambda(fail_if_called))
+
+    response = isolated_rag.post(
+        "/ask",
+        json={
+            "question": "Qual a política de férias em Marte?",
+            "k": 2,
+            "max_distance": 0.01,
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["answer"] == "Não encontrei essa informação na base documental cadastrada."
+    assert data["sources"] == []
+
+def test_ask_rejects_blank_question():
+    client = TestClient(app)
+    resp = client.post("/ask", json={"question": "   "})
+    assert resp.status_code == 422
+
+
+def test_ask_returns_504_on_llm_timeout(monkeypatch):
+    def fake_timeout(*args, **kwargs):
+        raise TimeoutError("timeout")
+
+    monkeypatch.setattr("app.main.rag_engine.ask", fake_timeout)
+    client = TestClient(app)
+    resp = client.post("/ask", json={"question": "Qual o prazo de reembolso?"})
+    assert resp.status_code == 504
+
+
+def test_metrics_endpoint_returns_collection_stats():
+    client = TestClient(app)
+    resp = client.get("/metrics")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "chunks_indexed" in body
+    assert body["vector_db"] == "ChromaDB"
+    assert "X-Request-ID" in resp.headers

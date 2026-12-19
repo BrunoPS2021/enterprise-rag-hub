@@ -1,0 +1,26 @@
+# Web API e validação
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+
+# RAG, embeddings locais, vetor e LLM (Groq via interface OpenAI-compatible)
+langchain-core
+langchain-community
+langchain-chroma
+langchain-huggingface
+langchain-openai
+langchain-text-splitters
+chromadb
+sentence-transformers
+
+# Ingestão multi-formato (PDF, Word, Excel/CSV e imagens opcionais)
+pypdf
+python-docx
+pandas
+openpyxl
+matplotlib
+
+# Testes automatizados
+pytest
+httpx
