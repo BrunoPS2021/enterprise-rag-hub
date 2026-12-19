@@ -20,24 +20,29 @@ CHROMA_PERSIST_DIR=./chroma_db
 DATA_DIR=./data
 ```
 
-## Ingestão Multi-Formato e Módulos Visuais
-
-- **Formatos suportados no `/ingest`:** `.md`, `.txt`, `.json`, `.docx`, `.pdf`, `.csv`, `.xlsx` e imagens (`.png`, `.jpg`, `.jpeg`).
-- **Observabilidade e erros:** middleware com `X-Request-ID` e `X-Response-Time-Ms`, endpoint `GET /metrics` e tratamentos explícitos `502` (falha no provedor LLM) e `504` (timeout).
-- **Endpoints visuais (`/visual`):**
-  - `POST /visual/chart`: gera gráfico `.png` com estilo customizado (tipo `bar`/`barh`/`line`/`pie`, cores, fonte, tamanho e rótulos).
-  - `POST /visual/chart/from-prompt`: gera gráfico a partir de dados enviados ou com fallback padrão quando omitidos.
-  - `POST /visual/logo`: gera um emblema/logo base em `.png` com nome da marca, conceito e cores.
-
 ## Como Rodar e Testar
 
+### Subir a API localmente
+
 ```powershell
-# Subir a API localmente
 uvicorn app.main:app --reload
+```
 
-# Rodar a suíte de testes
+### Rodar a suíte de testes
+
+```powershell
 python -m pytest -v
+```
 
-# Subir via Docker Compose
+### Subir via Docker Compose
+
+```powershell
 docker compose up --build
+```
+
+### Subir via Docker Compose em background e rodar testes no container
+
+```powershell
+docker compose up --build -d
+docker compose exec rag-hub python -m pytest -v
 ```
