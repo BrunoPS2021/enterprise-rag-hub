@@ -1,6 +1,8 @@
 import json
 import logging
 import time
+
+from app.storage_sync import storage_sync
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +14,7 @@ from langchain_openai import ChatOpenAI
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from app.config import settings
+
 
 # Configura logger do modulo para rastrear ingestao, busca e geracao
 logger = logging.getLogger("enterprise_rag_hub.rag")
@@ -81,13 +84,19 @@ class RAGEngine:
             persist_directory=settings.CHROMA_PERSIST_DIR,
         )
 
-    def _reset_vectorstore(self) -> None:
+    def _reset_vectorstore(self, sync: bool = True) -> None:
         """Limpa a colecao logica sem apagar arquivos fisicos travados no Windows."""
         # Remove apenas a colecao gerenciada pelo Chroma para evitar WinError 32
         self.vectorstore.delete_collection()
 
         # Recria a colecao vazia pronta para novos chunks
         self.vectorstore = self._create_vectorstore()
+
+        if sync:
+            storage_sync.push_snapshot(
+                data_dir=settings.DATA_DIR,
+                chroma_dir=settings.CHROMA_PERSIST_DIR,
+            )
 
     def _format_json_node(self, data: Any, prefix: str = "") -> list[str]:
         """Converte estruturas JSON (dicionarios/listas) em linhas legiveis para indexacao."""
@@ -255,8 +264,8 @@ class RAGEngine:
 
         # Limpa a base antes de inserir quando reset=True e houver documentos
         if reset:
-            self._reset_vectorstore()
-
+            self._reset_vectorstore(sync=False)
+        
         # Divide os textos em blocos com sobreposicao para preservar contexto
         splitter = RecursiveCharacterTextSplitter(
             chunk_size=600,
@@ -278,6 +287,11 @@ class RAGEngine:
             len(chunks),
             reset,
             elapsed_ms,
+        )
+
+        storage_sync.push_snapshot(
+            data_dir=data_dir,
+            chroma_dir=settings.CHROMA_PERSIST_DIR,
         )
 
         return {

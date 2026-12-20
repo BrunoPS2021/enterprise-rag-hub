@@ -1,17 +1,20 @@
 import logging
-import uuid
 import time
-
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Optional
 
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.rag import RAGEngine
 from app.routers.visual import router as visual_router
-
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from app.storage_sync import storage_sync
 
 # Configura nivel de log padrao para exibir metricas e avisos da aplicacao
 logging.basicConfig(
@@ -20,35 +23,28 @@ logging.basicConfig(
 )
 logger = logging.getLogger("enterprise_rag_hub.api")
 
+# Garante diretorios base e restaura snapshot do Supabase antes de abrir o ChromaDB
+Path(settings.DATA_DIR).mkdir(parents=True, exist_ok=True)
+Path(settings.CHROMA_PERSIST_DIR).mkdir(parents=True, exist_ok=True)
+storage_sync.restore_snapshot(settings.DATA_DIR, settings.CHROMA_PERSIST_DIR)
+
+# Instancia unica do motor RAG compartilhada entre os endpoints
+rag_engine = RAGEngine()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    storage_sync.restore_snapshot(settings.DATA_DIR, settings.CHROMA_PERSIST_DIR)
+    yield
+
+
 # Inicializa a aplicacao FastAPI do Enterprise RAG Hub
 app = FastAPI(
     title="Enterprise RAG Hub",
     description="API de consulta corporativa isolada com ingestao em ChromaDB e Groq.",
     version="1.1.0",
+    lifespan=lifespan,
 )
-
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-from pathlib import Path
-
-# Permite que um frontend em outra porta/dominio (ex.: localhost:5173 ou Lovable) chame a API
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],  # Em producao, troque pelo dominio exato do seu frontend
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# Garante que a pasta exista e expoe os graficos/logos gerados em /assets/...
-charts_dir = Path("data/charts")
-charts_dir.mkdir(parents=True, exist_ok=True)
-app.mount("/assets", StaticFiles(directory=str(charts_dir)), name="assets")
-
-from pathlib import Path
-
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
 # 1. Configura CORS para permitir requisicoes do navegador/frontend sem bloqueio
 app.add_middleware(
@@ -60,7 +56,7 @@ app.add_middleware(
 )
 
 # 2. Garante que a pasta de graficos/logos exista e expoe os arquivos em /assets/<arquivo>
-charts_dir = Path("data/charts")
+charts_dir = Path(settings.DATA_DIR) / "charts"
 charts_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/assets", StaticFiles(directory=str(charts_dir)), name="assets")
 
@@ -70,9 +66,6 @@ ui_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/ui", StaticFiles(directory=str(ui_dir), html=True), name="ui")
 
 app.include_router(visual_router)
-
-# Instancia unica do motor RAG compartilhada entre os endpoints
-rag_engine = RAGEngine()
 
 
 class IngestRequest(BaseModel):
@@ -177,6 +170,7 @@ def ask(request: AskRequest) -> AskResponse:
             status_code=500,
             detail=f"Erro ao processar pergunta: {exc}",
         ) from exc
+
 
 @app.middleware("http")
 async def observability_middleware(request: Request, call_next):
