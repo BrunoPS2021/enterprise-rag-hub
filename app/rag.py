@@ -54,9 +54,14 @@ class RAGEngine:
     def __init__(self) -> None:
         """Inicializa embeddings locais, banco vetorial (ChromaDB), LLM e prompt."""
         # Gera embeddings via API do Google Gemini (leve, ideal para 512 MB RAM)
+        gemini_api_key = (
+            os.getenv("GOOGLE_API_KEY")
+            or os.getenv("GEMINI_API_KEY")
+            or "test-dummy-key-for-ci"
+        )
         self.embeddings = GoogleGenerativeAIEmbeddings(
             model="models/gemini-embedding-001",
-            google_api_key=os.getenv("GOOGLE_API_KEY"),
+            google_api_key=gemini_api_key,
         )
 
         # Abre ou cria a colecao persistente no disco
