@@ -8,11 +8,10 @@ pydantic-settings
 langchain-core
 langchain-community
 langchain-chroma
-langchain-huggingface
 langchain-openai
 langchain-text-splitters
 chromadb
-sentence-transformers
+langchain-google-genai
 
 # Ingestão multi-formato (PDF, Word, Excel/CSV e imagens opcionais)
 pypdf

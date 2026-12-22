@@ -1,6 +1,7 @@
 import json
 import logging
 import time
+import os
 
 from app.storage_sync import storage_sync
 from pathlib import Path
@@ -9,7 +10,7 @@ from typing import Any
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_openai import ChatOpenAI
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
@@ -52,9 +53,10 @@ class RAGEngine:
 
     def __init__(self) -> None:
         """Inicializa embeddings locais, banco vetorial (ChromaDB), LLM e prompt."""
-        # Gera embeddings localmente para manter o motor de busca independente
-        self.embeddings = HuggingFaceEmbeddings(
-            model_name="sentence-transformers/all-MiniLM-L6-v2"
+        # Gera embeddings via API do Google Gemini (leve, ideal para 512 MB RAM)
+        self.embeddings = GoogleGenerativeAIEmbeddings(
+            model="models/gemini-embedding-001",
+            google_api_key=os.getenv("GOOGLE_API_KEY"),
         )
 
         # Abre ou cria a colecao persistente no disco
